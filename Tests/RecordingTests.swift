@@ -11,6 +11,8 @@ private final class TestCamera: CameraCapture {
     var destinations: [URL] = []
     var stopCount = 0
     var closeCount = 0
+    var delayClose = false
+    var completeClose: (@MainActor @Sendable () -> Void)?
 
     func prepare(cameraID: String?, microphoneID: String?,
                  send: @escaping @MainActor @Sendable (CaptureEvent) -> Void) {
@@ -29,7 +31,11 @@ private final class TestCamera: CameraCapture {
 
     func record(to url: URL) { destinations.append(url) }
     func stop() { stopCount += 1 }
-    func close() { closeCount += 1 }
+    func readLevel(_ receive: @escaping @MainActor @Sendable (Double?) -> Void) {}
+    @MainActor func close(completion: @escaping @MainActor @Sendable () -> Void) {
+        closeCount += 1
+        if delayClose { completeClose = completion } else { completion() }
+    }
 }
 
 @Suite(.serialized) @MainActor
@@ -84,6 +90,49 @@ struct RecordingTests {
         #expect(camera.closeCount == 1)
         #expect(camera.destinations.isEmpty)
         #expect(session.phase == .closed)
+    }
+
+    @Test func cancellationKeepsPreviewAttachedUntilCaptureHasStopped() async throws {
+        let camera = TestCamera()
+        camera.delayClose = true
+        let session = RecordingSession(capture: camera, authorize: {})
+        let view = RecordingSheetView(session: session)
+        let layer = try #require(view.subviews.compactMap { $0.layer as? AVCaptureVideoPreviewLayer }.first)
+        var dismissals = 0
+        session.onDismiss = { _ in
+            #expect(layer.session == nil)
+            dismissals += 1
+        }
+        session.prepare()
+        try await waitFor { camera.send != nil }
+        camera.ready()
+        session.cancel()
+        session.cancel()
+        #expect(camera.closeCount == 1)
+        #expect(dismissals == 0)
+        #expect(layer.session === camera.previewSession)
+        let complete = try #require(camera.completeClose)
+        camera.completeClose = nil
+        complete()
+        #expect(dismissals == 1)
+        #expect(layer.session == nil)
+    }
+
+    @Test func realCaptureQueueDetachesPreviewBeforeDismissingWithoutDeviceAccess() async throws {
+        let capture = CameraCaptureService()
+        let session = RecordingSession(capture: capture, authorize: {
+            Issue.record("Unexpected permission request")
+        })
+        let preview = session.previewLayer
+        var dismissed = false
+        session.onDismiss = { _ in
+            #expect(preview.session == nil)
+            dismissed = true
+        }
+        #expect(preview.session === capture.previewSession)
+        session.cancel()
+        try await waitFor { dismissed }
+        #expect(capture.previewSession.inputs.isEmpty)
     }
 
     @Test func cancelBeforeAuthorizationNeverStartsPreview() async throws {
@@ -279,7 +328,15 @@ struct RecordingTests {
         button.performClick(nil)
         #expect(session.phase == .saving)
         #expect(app.mainWindowController === parent)
+        camera.delayClose = true
         camera.send?(.finished(source))
+        try await waitFor { camera.closeCount == 1 }
+        #expect(app.mainWindowController === parent)
+        #expect(session.previewLayer.session === camera.previewSession)
+        let complete = try #require(camera.completeClose)
+        camera.completeClose = nil
+        complete()
+        #expect(session.previewLayer.session == nil)
         try await waitFor { app.mainWindowController !== parent }
         try await waitFor(seconds: 120) { app.mainWindowController?.project.appState == .editing }
         let editor = try #require(app.mainWindowController)

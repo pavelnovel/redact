@@ -27,7 +27,8 @@ protocol CameraCapture: AnyObject {
                  send: @escaping @MainActor @Sendable (CaptureEvent) -> Void)
     func record(to url: URL)
     func stop()
-    func close()
+    func readLevel(_ receive: @escaping @MainActor @Sendable (Double?) -> Void)
+    @MainActor func close(completion: @escaping @MainActor @Sendable () -> Void)
 }
 
 enum RecordingError: LocalizedError {
@@ -50,6 +51,7 @@ final class CameraCaptureService: NSObject, CameraCapture, AVCaptureFileOutputRe
     private var observerID = UUID()
     private var recordingURL: URL?
     private var interruption: String?
+    private var closeHandlers: [@MainActor @Sendable () -> Void] = []
 
     static func authorize() async throws {
         for (type, label, key) in [(AVMediaType.video, "Camera", "NSCameraUsageDescription"),
@@ -158,9 +160,20 @@ final class CameraCaptureService: NSObject, CameraCapture, AVCaptureFileOutputRe
         }
     }
 
-    func close() {
+    func readLevel(_ receive: @escaping @MainActor @Sendable (Double?) -> Void) {
+        // Accessing the session from a main-thread timer can block behind stopRunning().
+        queue.async { [self] in
+            guard send != nil else { return }
+            let channels = output.connection(with: .audio)?.audioChannels ?? []
+            let level = channels.map(\.averagePowerLevel).max().map { min(1, max(0, Double($0 + 60) / 60)) }
+            DispatchQueue.main.async { receive(level) }
+        }
+    }
+
+    func close(completion: @escaping @MainActor @Sendable () -> Void) {
         queue.async { [self] in
             send = nil
+            closeHandlers.append(completion)
             if recordingURL != nil {
                 output.stopRecording() // The delegate owns final cleanup until the movie is closed.
             } else {
@@ -185,8 +198,7 @@ final class CameraCaptureService: NSObject, CameraCapture, AVCaptureFileOutputRe
             if let problem = interruption ?? error?.localizedDescription {
                 fail("Recording stopped. \(problem) Check Redact Recordings for a partial take.")
             } else {
-                emit(.finished(url))
-                reset()
+                finish(.finished(url))
             }
         }
     }
@@ -222,8 +234,15 @@ final class CameraCaptureService: NSObject, CameraCapture, AVCaptureFileOutputRe
     }
 
     private func fail(_ message: String) {
-        emit(.failed(message))
+        finish(.failed(message))
+    }
+
+    private func finish(_ event: CaptureEvent) {
+        let handler = send
+        // macOS may synchronously call the main thread while stopping a movie output.
+        // Let it finish before the editor can tear down the preview layer.
         reset()
+        if let handler { DispatchQueue.main.async { handler(event) } }
     }
 
     private func reset() {
@@ -233,10 +252,14 @@ final class CameraCaptureService: NSObject, CameraCapture, AVCaptureFileOutputRe
         for observer in observers { NotificationCenter.default.removeObserver(observer) }
         observers.removeAll()
         if previewSession.isRunning { previewSession.stopRunning() }
-        previewSession.beginConfiguration()
-        for input in previewSession.inputs { previewSession.removeInput(input) }
-        for output in previewSession.outputs { previewSession.removeOutput(output) }
-        previewSession.sessionPreset = .high
-        previewSession.commitConfiguration()
+        if !previewSession.inputs.isEmpty || !previewSession.outputs.isEmpty {
+            previewSession.beginConfiguration()
+            for input in previewSession.inputs { previewSession.removeInput(input) }
+            for output in previewSession.outputs { previewSession.removeOutput(output) }
+            previewSession.sessionPreset = .high
+            previewSession.commitConfiguration()
+        }
+        for handler in closeHandlers { DispatchQueue.main.async(execute: handler) }
+        closeHandlers.removeAll()
     }
 }

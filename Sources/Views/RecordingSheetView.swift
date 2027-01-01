@@ -26,7 +26,7 @@ final class RecordingSheetView: NSView {
         status.font = .monospacedDigitSystemFont(ofSize: 13, weight: .medium)
         status.setAccessibilityLabel("Recorder status")
 
-        let layer = AVCaptureVideoPreviewLayer(session: session.preview)
+        let layer = session.previewLayer
         layer.videoGravity = .resizeAspect
         layer.cornerRadius = 10
         layer.masksToBounds = true
@@ -178,7 +178,8 @@ final class RecordingSheetView: NSView {
             primary.isEnabled = true
             allowSelection = shownInputs != nil
         case .closed:
-            return
+            status.stringValue = "Closing…"
+            primary.title = "Closing…"
         }
         camera.isEnabled = allowSelection
         microphone.isEnabled = allowSelection
@@ -186,10 +187,11 @@ final class RecordingSheetView: NSView {
 
     private func updateMeters() {
         status.stringValue = session.phase == .recording ? "Recording  " + session.elapsed : "Preview"
-        let channels = session.preview.outputs.first?.connection(with: .audio)?.audioChannels ?? []
-        level.isHidden = channels.isEmpty
-        let power = channels.map(\.averagePowerLevel).max() ?? -60
-        level.doubleValue = min(1, max(0, Double(power + 60) / 60))
+        session.readLevel { [weak self] value in
+            guard let self, session.phase == .ready || session.phase == .recording else { return }
+            level.isHidden = value == nil
+            level.doubleValue = value ?? 0
+        }
     }
 
     @objc private func changeInput() {

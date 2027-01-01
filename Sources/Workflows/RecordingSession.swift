@@ -44,7 +44,7 @@ final class RecordingSession {
     private var destination: URL?
     private var startedAt: TimeInterval?
     let folder: URL
-    var preview: AVCaptureSession { capture.previewSession }
+    let previewLayer: AVCaptureVideoPreviewLayer
     private(set) var phase: Phase = .preparing { didSet { onChange?() } }
     private(set) var inputs: RecordingInputs?
     var onChange: (() -> Void)?
@@ -54,6 +54,7 @@ final class RecordingSession {
          folder: URL = RecordingFiles.directory,
          authorize: @escaping () async throws -> Void = CameraCaptureService.authorize) {
         self.capture = capture
+        previewLayer = AVCaptureVideoPreviewLayer(session: capture.previewSession)
         self.folder = folder
         self.authorize = authorize
     }
@@ -97,18 +98,26 @@ final class RecordingSession {
         capture.stop()
     }
 
-    func cancel() {
-        guard phase.canCancel else { return }
-        close()
-        onDismiss?(nil)
+    func readLevel(_ receive: @escaping @MainActor @Sendable (Double?) -> Void) {
+        capture.readLevel(receive)
     }
 
-    func close() {
+    func cancel() {
+        guard phase.canCancel else { return }
+        close { [self] in onDismiss?(nil) }
+    }
+
+    func close(then completion: @escaping @MainActor @Sendable () -> Void = {}) {
         guard phase != .closed else { return }
         task?.cancel()
         task = nil
         phase = .closed
-        capture.close()
+        // Releasing the last layer reference during stopRunning() deadlocks AVFoundation.
+        // Retain it even if AppKit closes the parent window before capture has stopped.
+        capture.close { [previewLayer] in
+            previewLayer.session = nil
+            completion()
+        }
     }
 
     var elapsed: String {
@@ -141,8 +150,7 @@ final class RecordingSession {
                 do {
                     try await RecordingFiles.validate(url)
                     guard let self, !Task.isCancelled else { return }
-                    self.close()
-                    self.onDismiss?(url)
+                    self.close { self.onDismiss?(url) }
                 } catch {
                     self?.fail("\(error.localizedDescription) Check Redact Recordings for the original.")
                 }
@@ -153,7 +161,7 @@ final class RecordingSession {
     private func fail(_ message: String) {
         guard phase != .closed else { return }
         task?.cancel()
-        capture.close()
+        capture.close {}
         destination = nil
         startedAt = nil
         task = nil
