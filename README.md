@@ -30,6 +30,12 @@ Redact is a Mac editor for podcasts, interviews, tutorials and other spoken medi
 2. Click **Record**. When you finish speaking, click **Stop & Edit**. Redact saves the original MOV in `~/Movies/Redact Recordings/` and opens it for transcription. If you already have a project open, the take opens in a new window.
 3. Select a sentence and press **Delete**. Play the cut and export an MP4. Keep the original MOV alongside your saved work. Project files reference it.
 
+### Use the teleprompter
+
+In **Record Video**, turn on **Teleprompter**, paste or type your script and click **Use Script**. Redact saves it on this Mac. Click **Script…** to edit it or choose another script. Adjust the text size and background opacity above the device selectors.
+
+**Follow Voice** uses the selected microphone with on-device Dictation on macOS 26 or later. **Timed** scrolls at your chosen words per minute and works on macOS 14 or later. Click **Record** for a three-second countdown. Click a word to pick up there, or press **Space** to pause and resume the script while the camera keeps recording. Only you see the prompt. **Stop & Edit** transcribes what you actually said.
+
 ## How it works
 
 Record a take or import a video or audio file. Redact transcribes it on your Mac with [WhisperKit](https://github.com/argmaxinc/WhisperKit). The transcript reads as paragraphs, each with its start time in the margin, and pauses show as small length chips you can click to tighten. The preview floats in a corner and plays the edited result. Drag it aside or hide it while you read. The waveform along the bottom shows what is kept and what is cut.
@@ -44,7 +50,7 @@ Connecting an optional editing agent gives it the complete transcript, including
 
 ## Build this fork
 
-On an Apple Silicon Mac with macOS 14 or later and Xcode installed, run these commands in this checkout.
+On an Apple Silicon Mac with macOS 14 or later and Xcode 26 or later installed, run these commands in this checkout.
 
 ```sh
 DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer ./scripts/build-release.sh build

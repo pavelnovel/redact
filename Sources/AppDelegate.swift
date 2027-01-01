@@ -171,7 +171,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         guard let window = parent.window, window.attachedSheet == nil, recordingSession == nil else { return }
         if parent.playbackController.isPlaying { parent.playbackController.togglePlayPause() }
         let view = RecordingSheetView(session: session)
-        let sheet = NSWindow(contentRect: view.bounds, styleMask: [.titled], backing: .buffered, defer: false)
+        let sheet = RecordingWindow(contentRect: view.bounds, styleMask: [.titled], backing: .buffered, defer: false)
         sheet.title = "Record Video"
         sheet.titleVisibility = .hidden
         sheet.backgroundColor = Theme.surface1
