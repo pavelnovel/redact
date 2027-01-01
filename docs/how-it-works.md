@@ -2,6 +2,16 @@
 
 Editing features, export formats, preferences and release tooling. The short version is the [README](../README.md).
 
+## Recording
+
+Open **File > Record Video** (Command-R) to preview your camera. Choose your camera and microphone before pressing **Record**. The app requests 1080p when the selected camera supports it. The mic meter shows the input level. **Cancel** or Escape closes the preview without making a file.
+
+While recording, the elapsed timer runs and the input selectors are locked. **Stop & Edit** finishes the movie before transcription starts. The folder button opens `~/Movies/Redact Recordings/`. Each take has its own MOV file. Reopen it with **Import Media** if you cancel transcription, decline the FFmpeg installation, or want to start a new edit. Deleting words and exporting leave this file intact.
+
+For denied access, allow Redact under **System Settings > Privacy & Security > Camera** and **Microphone**, then retry. If a device disconnects, reconnect it or select another input. A failed recording can leave a partial movie in the folder. Check that file before relying on it.
+
+To run the optional synthetic test, install FFmpeg and FFprobe and run `REDACT_RUN_RECORDING_INTEGRATION=1 swift test --filter RecordingTests`. It uses the Samantha system voice, an FFmpeg test pattern and local WhisperKit. The first run can download the speech model. See the [device checklist](../Tests/Acceptance/README.md#camera-and-microphone) for live testing.
+
 ## Editing
 
 ### Read and cut
@@ -71,4 +81,4 @@ Release helpers live in `scripts/`:
 ./scripts/make-appcast.sh <dmg> <download-url> <release-notes.md>
 ```
 
-Updates use [Sparkle](https://sparkle-project.org). `make-appcast.sh` writes `appcast.xml` for a notarized DMG, signed with the update key in the login keychain; upload it to the same GitHub release as the DMG.
+The local recording build has its own bundle ID and no update feed. Upstream releases use [Sparkle](https://sparkle-project.org). `make-appcast.sh` writes `appcast.xml` for a notarized DMG, signed with the update key in the login keychain; upload it to the same GitHub release as the DMG.

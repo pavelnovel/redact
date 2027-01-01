@@ -15,6 +15,14 @@ Do not record private filenames, paths, transcript text, or media hashes. Use a 
 
 Repeat the golden loop for short, medium, and long representative speech.
 
+## Camera and microphone
+
+- [ ] Launch the built app. Open Record Video with Command-R. Allow both permissions. Change the inputs and verify that the preview and microphone level match the selection.
+- [ ] Cancel preview. Check that both devices turn off and no new take appears.
+- [ ] Open an existing project. Record three sentences. Check that the timer advances. Press Stop & Edit and wait for the transcript in a separate window. Check that the previous project still has its edits.
+- [ ] Delete the middle sentence and export an MP4. Play both files. The MOV in Movies/Redact Recordings should contain all three sentences. Only the first and last should play in the MP4, with voice and picture in sync.
+- [ ] Verify that denied permissions and unplugging a device explain how to recover. A failed take must leave the editor untouched. Retry with working inputs and verify that the next take uses a new file.
+
 ## Golden loop
 
 - [ ] Import finishes and the first editable transcript appears.

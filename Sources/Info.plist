@@ -22,6 +22,12 @@
 	<string>AppIcon</string>
 	<key>LSMinimumSystemVersion</key>
 	<string>14.0</string>
+	<key>NSCameraUsageDescription</key>
+	<string>Redact uses the camera to show a preview and record video on your Mac.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Redact records your voice with the video so you can edit the take by its transcript.</string>
+	<key>NSCameraUseContinuityCameraDeviceType</key>
+	<true/>
 	<key>NSHighResolutionCapable</key>
 	<true/>
 	<key>NSSupportsAutomaticTermination</key>

@@ -2,7 +2,7 @@
 # Build, sign, notarize, and package Redact as a .dmg
 #
 # Usage:
-#   ./scripts/build-release.sh          # Build only (unsigned .app)
+#   ./scripts/build-release.sh          # Build only (locally signed .app)
 #   ./scripts/build-release.sh sign      # Build + code sign
 #   ./scripts/build-release.sh dmg       # Build + sign + DMG (no notarization)
 #   ./scripts/build-release.sh release   # Build + sign + notarize + DMG
@@ -75,6 +75,15 @@ cp "${RELEASE_BIN}" "${APP_BUNDLE}/Contents/MacOS/Redact"
 # Copy Info.plist
 cp "${INFO_PLIST}" "${APP_BUNDLE}/Contents/Info.plist"
 
+# Local builds have their own camera permissions and never update from the upstream release feed.
+if [ "${MODE}" = "build" ]; then
+    PLIST="${APP_BUNDLE}/Contents/Info.plist"
+    plutil -replace CFBundleIdentifier -string com.pavelnovel.redact "${PLIST}"
+    for key in SUFeedURL SUPublicEDKey SUEnableAutomaticChecks; do
+        plutil -remove "$key" "${PLIST}"
+    done
+fi
+
 # Copy icon
 cp "${PROJECT_DIR}/Sources/Resources/icon.icns" "${APP_BUNDLE}/Contents/Resources/icon.icns"
 
@@ -82,6 +91,7 @@ cp "${PROJECT_DIR}/Sources/Resources/icon.icns" "${APP_BUNDLE}/Contents/Resource
 cp -R "${RESOURCE_BUNDLE}" "${APP_BUNDLE}/Contents/Resources/Redact_Redact.bundle"
 
 # Ship the open-source license notices inside the app.
+cp "${PROJECT_DIR}/LICENSE" "${APP_BUNDLE}/Contents/Resources/LICENSE"
 cp "${PROJECT_DIR}/THIRD_PARTY_NOTICES.md" "${APP_BUNDLE}/Contents/Resources/THIRD_PARTY_NOTICES.md"
 
 # Embed Sparkle, the in-app updater. ditto keeps the framework's symlinks intact.
@@ -90,6 +100,10 @@ ditto "${RELEASE_BIN_DIR}/Sparkle.framework" "${APP_BUNDLE}/Contents/Frameworks/
 
 # Create PkgInfo
 echo -n "APPL????" > "${APP_BUNDLE}/Contents/PkgInfo"
+
+if [ "${MODE}" = "build" ]; then
+    codesign --force --sign - --entitlements "${PROJECT_DIR}/Sources/Redact.entitlements" "${APP_BUNDLE}"
+fi
 
 echo "App bundle created: ${APP_BUNDLE}"
 echo "Size: $(du -sh "${APP_BUNDLE}" | cut -f1)"
@@ -138,7 +152,8 @@ if [ "${MODE}" = "dmg" ] || [ "${MODE}" = "release" ]; then
     # Copy README and LICENSE
     cp "${PROJECT_DIR}/README.md" "${DMG_STAGING}/README.md"
     cp "${PROJECT_DIR}/LICENSE" "${DMG_STAGING}/LICENSE"
-    cp "${PROJECT_DIR}/THIRD_PARTY_NOTICES.md" "${DMG_STAGING}/THIRD_PARTY_NOTICES.md"
+    cp "${PROJECT_DIR}/LICENSE" "${APP_BUNDLE}/Contents/Resources/LICENSE"
+cp "${PROJECT_DIR}/THIRD_PARTY_NOTICES.md" "${DMG_STAGING}/THIRD_PARTY_NOTICES.md"
 
     # Create Applications symlink
     ln -s /Applications "${DMG_STAGING}/Applications"
