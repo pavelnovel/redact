@@ -13,6 +13,7 @@ class EmptyStateView: NSView {
     private let titleLabel = NSTextField(labelWithString: "Drop a video or audio file here")
     private let subtitleLabel = NSTextField(labelWithString: "MP4, MKV, WebM, MOV, AVI, MP3, WAV, M4A")
     private let importButton = NSButton()
+    private let recordButton = NSButton()
     private let orLabel = NSTextField(labelWithString: "or")
     private var dashedBorder: CAShapeLayer?
 
@@ -59,6 +60,17 @@ class EmptyStateView: NSView {
         orLabel.translatesAutoresizingMaskIntoConstraints = false
         addSubview(orLabel)
 
+        recordButton.title = "Record Video"
+        recordButton.image = NSImage(systemSymbolName: "record.circle", accessibilityDescription: nil)
+        recordButton.imagePosition = .imageLeading
+        recordButton.bezelStyle = .rounded
+        recordButton.controlSize = .large
+        recordButton.target = NSApp.delegate
+        recordButton.action = #selector(AppDelegate.recordVideo(_:))
+        recordButton.toolTip = "Choose a camera and microphone (Command-R)"
+        recordButton.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(recordButton)
+
         // Import button
         importButton.title = "Import Media"
         importButton.bezelStyle = .rounded
@@ -83,7 +95,10 @@ class EmptyStateView: NSView {
             orLabel.centerXAnchor.constraint(equalTo: centerXAnchor),
             orLabel.topAnchor.constraint(equalTo: subtitleLabel.bottomAnchor, constant: 16),
 
-            importButton.centerXAnchor.constraint(equalTo: centerXAnchor),
+            recordButton.trailingAnchor.constraint(equalTo: centerXAnchor, constant: -5),
+            recordButton.centerYAnchor.constraint(equalTo: importButton.centerYAnchor),
+            recordButton.widthAnchor.constraint(equalTo: importButton.widthAnchor),
+            importButton.leadingAnchor.constraint(equalTo: centerXAnchor, constant: 5),
             importButton.topAnchor.constraint(equalTo: orLabel.bottomAnchor, constant: 12),
         ])
     }

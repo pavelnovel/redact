@@ -7,5 +7,10 @@
   the copy it downloads into Application Support).
   Omit the sandbox entitlement entirely rather than signing a false value.
 -->
-<dict/>
+<dict>
+	<key>com.apple.security.device.camera</key>
+	<true/>
+	<key>com.apple.security.device.audio-input</key>
+	<true/>
+</dict>
 </plist>

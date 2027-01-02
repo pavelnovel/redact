@@ -7,6 +7,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     var mainWindowController: MainWindowController?
     private let welcomeDefaults: UserDefaults
     private var welcomeWalkthroughWindow: NSWindow?
+    private var recordingSession: RecordingSession?
     // Checks the appcast named by SUFeedURL in Info.plist and offers signed updates.
     // Started in applicationDidFinishLaunching so tests and `swift run` never start it.
     private lazy var updaterController = SPUStandardUpdaterController(
@@ -102,7 +103,8 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
         let controller: MainWindowController
         if let mainWindowController,
-           mainWindowController.project.appState == .empty {
+           mainWindowController.project.appState == .empty,
+           mainWindowController.window?.attachedSheet == nil {
             controller = mainWindowController
         } else {
             controller = showUntitledDocument()
@@ -138,7 +140,8 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     func openDocument(at url: URL) throws {
         if let document = mainWindowController?.document as? RedactDocument,
            document.project.appState == .empty,
-           !document.isDocumentEdited {
+           !document.isDocumentEdited,
+           mainWindowController?.window?.attachedSheet == nil {
             document.close()
         }
 
@@ -158,6 +161,47 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         return controller
     }
 
+    @objc func recordVideo(_ sender: Any?) {
+        guard let parent = NSApp.mainWindow?.windowController as? MainWindowController ?? mainWindowController,
+              parent.window?.attachedSheet == nil, recordingSession == nil else { return }
+        presentRecorder(RecordingSession(), in: parent)
+    }
+
+    func presentRecorder(_ session: RecordingSession, in parent: MainWindowController) {
+        guard let window = parent.window, window.attachedSheet == nil, recordingSession == nil else { return }
+        if parent.playbackController.isPlaying { parent.playbackController.togglePlayPause() }
+        let view = RecordingSheetView(session: session)
+        let sheet = NSWindow(contentRect: view.bounds, styleMask: [.titled], backing: .buffered, defer: false)
+        sheet.title = "Record Video"
+        sheet.titleVisibility = .hidden
+        sheet.backgroundColor = Theme.surface1
+        sheet.contentView = view
+        recordingSession = session
+        var completedTake: URL?
+        session.onDismiss = { [weak sheet] url in
+            completedTake = url
+            if let sheet { sheet.sheetParent?.endSheet(sheet) }
+        }
+        window.beginSheet(sheet) { [weak self, weak parent] _ in
+            session.close()
+            self?.recordingSession = nil
+            if let completedTake { self?.openRecording(completedTake, from: parent) }
+        }
+        session.prepare()
+    }
+
+    func openRecording(_ url: URL, from parent: MainWindowController?) {
+        let editor: MainWindowController
+        if let parent, parent.project.appState == .empty, parent.project.filePath == nil,
+           parent.window?.isVisible == true, parent.window?.isDocumentEdited == false {
+            editor = parent
+        } else {
+            // A recording is a new source, never a replacement for unsaved edits.
+            editor = showUntitledDocument()
+        }
+        editor.handleImportedFile(url)
+    }
+
     // MARK: - Menu Bar
 
     private func setupMenuBar() {
@@ -167,13 +211,13 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         let appMenuItem = NSMenuItem()
         let appMenu = NSMenu()
         appMenu.addItem(withTitle: "About Redact", action: #selector(showAboutWindow), keyEquivalent: "")
-        let checkForUpdatesItem = NSMenuItem(
-            title: "Check for Updates…",
-            action: #selector(SPUStandardUpdaterController.checkForUpdates(_:)),
-            keyEquivalent: ""
-        )
-        checkForUpdatesItem.target = updaterController
-        appMenu.addItem(checkForUpdatesItem)
+        if Bundle.main.object(forInfoDictionaryKey: "SUFeedURL") != nil {
+            let item = NSMenuItem(title: "Check for Updates…",
+                                  action: #selector(SPUStandardUpdaterController.checkForUpdates(_:)),
+                                  keyEquivalent: "")
+            item.target = updaterController
+            appMenu.addItem(item)
+        }
         appMenu.addItem(withTitle: "Settings…", action: #selector(showPreferences), keyEquivalent: ",")
         appMenu.addItem(NSMenuItem.separator())
         appMenu.addItem(withTitle: "Hide Redact", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
@@ -193,6 +237,9 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         let importItem = NSMenuItem(title: "Import Media…", action: #selector(MainWindowController.importMedia(_:)), keyEquivalent: "o")
         importItem.keyEquivalentModifierMask = [.command, .shift]
         fileMenu.addItem(importItem)
+        let recordItem = NSMenuItem(title: "Record Video…", action: #selector(recordVideo(_:)), keyEquivalent: "r")
+        recordItem.target = self
+        fileMenu.addItem(recordItem)
         let closeProjectItem = NSMenuItem(title: "Close Project", action: #selector(MainWindowController.closeProject(_:)), keyEquivalent: "w")
         closeProjectItem.keyEquivalentModifierMask = [.command, .shift]
         fileMenu.addItem(closeProjectItem)

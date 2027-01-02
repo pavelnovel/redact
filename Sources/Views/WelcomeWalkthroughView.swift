@@ -8,7 +8,7 @@ struct WelcomeWalkthroughPage: Equatable {
     static let all = [
         WelcomeWalkthroughPage(
             title: "Welcome to Redact",
-            body: "Edit spoken video and audio as text — cut takes and tighten pauses without a timeline.",
+            body: "Choose Record Video or import a file. Redact transcribes it on your Mac so you can cut takes by editing the text.",
             symbolName: nil
         ),
         WelcomeWalkthroughPage(

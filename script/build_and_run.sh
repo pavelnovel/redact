@@ -3,7 +3,7 @@ set -euo pipefail
 
 MODE="${1:-run}"
 APP_NAME="Redact"
-BUNDLE_ID="com.santiagoalonso.redact"
+BUNDLE_ID="com.pavelnovel.redact"
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 APP_BUNDLE="$ROOT_DIR/.build/release-app/Redact.app"
 APP_BINARY="$APP_BUNDLE/Contents/MacOS/Redact"
