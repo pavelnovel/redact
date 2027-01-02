@@ -1,11 +1,24 @@
 import AppKit
 import AVFoundation
 
+/// Plain Space can otherwise activate the focused button before the reader receives it.
+@MainActor
+final class RecordingWindow: NSWindow {
+    override func sendEvent(_ event: NSEvent) {
+        if event.type == .keyDown, let sheet = contentView as? RecordingSheetView,
+           sheet.handlePromptKey(event) { return }
+        super.sendEvent(event)
+    }
+}
+
 @MainActor
 final class RecordingSheetView: NSView {
     static let size = NSSize(width: 656, height: 544)
 
     private let session: RecordingSession
+    private let prompter: TeleprompterView
+    private let promptToggle = NSButton(checkboxWithTitle: "Teleprompter", target: nil, action: nil)
+    private let script = NSButton(title: "Script…", target: nil, action: nil)
     private let preview = NSView()
     private let status = NSTextField(labelWithString: "")
     private let message = NSTextField(wrappingLabelWithString: "")
@@ -17,7 +30,8 @@ final class RecordingSheetView: NSView {
     private var clock: Timer?
     private var shownInputs: RecordingInputs?
 
-    init(session: RecordingSession) {
+    init(session: RecordingSession, library: ScriptLibrary = ScriptLibrary(), defaults: UserDefaults = .standard) {
+        prompter = TeleprompterView(session: session, library: library, defaults: defaults)
         self.session = session
         super.init(frame: NSRect(origin: .zero, size: Self.size))
 
@@ -25,6 +39,12 @@ final class RecordingSheetView: NSView {
         title.font = .systemFont(ofSize: 15, weight: .semibold)
         status.font = .monospacedDigitSystemFont(ofSize: 13, weight: .medium)
         status.setAccessibilityLabel("Recorder status")
+
+        promptToggle.target = self
+        promptToggle.action = #selector(togglePrompter)
+        script.target = self
+        script.action = #selector(editScript)
+        script.controlSize = .small
 
         let layer = session.previewLayer
         layer.videoGravity = .resizeAspect
@@ -72,13 +92,22 @@ final class RecordingSheetView: NSView {
         cancel.action = #selector(cancelClicked)
         primary.keyEquivalent = "\r"
         primary.action = #selector(performPrimary)
-        for view in [title, status, preview, message, cameraLabel, micLabel, camera, microphone, level, folder, cancel, primary] {
+        for view in [title, status, preview, message, prompter, promptToggle, script,
+                     cameraLabel, micLabel, camera, microphone, level, folder, cancel, primary] {
             view.translatesAutoresizingMaskIntoConstraints = false
             addSubview(view)
         }
         NSLayoutConstraint.activate([
             title.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 24),
             title.topAnchor.constraint(equalTo: topAnchor, constant: 20),
+            promptToggle.leadingAnchor.constraint(equalTo: title.trailingAnchor, constant: 24),
+            promptToggle.centerYAnchor.constraint(equalTo: title.centerYAnchor),
+            script.leadingAnchor.constraint(equalTo: promptToggle.trailingAnchor, constant: 10),
+            script.centerYAnchor.constraint(equalTo: title.centerYAnchor),
+            prompter.leadingAnchor.constraint(equalTo: preview.leadingAnchor),
+            prompter.trailingAnchor.constraint(equalTo: preview.trailingAnchor),
+            prompter.topAnchor.constraint(equalTo: preview.topAnchor),
+            prompter.bottomAnchor.constraint(equalTo: preview.bottomAnchor),
             status.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -24),
             status.centerYAnchor.constraint(equalTo: title.centerYAnchor),
             preview.topAnchor.constraint(equalTo: topAnchor, constant: 54),
@@ -110,7 +139,11 @@ final class RecordingSheetView: NSView {
             folder.leadingAnchor.constraint(equalTo: preview.leadingAnchor),
             folder.centerYAnchor.constraint(equalTo: primary.centerYAnchor),
         ])
-        session.onChange = { [weak self] in self?.refresh() }
+        prompter.onChange = { [weak self] in self?.refresh() }
+        session.onChange = { [weak self] in
+            self?.prompter.phaseChanged()
+            self?.refresh()
+        }
         refresh()
     }
 
@@ -160,7 +193,8 @@ final class RecordingSheetView: NSView {
             clock = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self] timer in
                 MainActor.assumeIsolated {
                     guard let self else { timer.invalidate(); return }
-                    self.updateMeters()
+                    self.prompter.tick(now: ProcessInfo.processInfo.systemUptime)
+                    if timer.isValid { self.updateMeters() }
                 }
             }
         case .starting:
@@ -181,6 +215,18 @@ final class RecordingSheetView: NSView {
             status.stringValue = "Closing…"
             primary.title = "Closing…"
         }
+        let busy = prompter.isCounting || prompter.isEditing
+        if busy && phase == .ready {
+            primary.isEnabled = false
+            cancel.title = prompter.isCounting ? "Cancel Countdown" : "Cancel"
+            cancel.isHidden = prompter.isEditing
+            allowSelection = false
+        } else {
+            cancel.title = "Cancel"
+        }
+        promptToggle.state = prompter.isEnabled ? .on : .off
+        promptToggle.isEnabled = phase == .ready && !busy
+        script.isHidden = !prompter.isEnabled || phase != .ready || busy
         camera.isEnabled = allowSelection
         microphone.isEnabled = allowSelection
     }
@@ -201,14 +247,26 @@ final class RecordingSheetView: NSView {
 
     @objc private func performPrimary() {
         switch session.phase {
-        case .ready: session.record()
+        case .ready:
+            if prompter.isEnabled {
+                prompter.startCountdown(now: ProcessInfo.processInfo.systemUptime)
+            } else {
+                session.record()
+            }
         case .starting, .recording: session.stop()
         case .failed: changeInput()
         default: break
         }
     }
 
-    @objc private func cancelClicked() { session.cancel() }
+    @objc private func togglePrompter() { prompter.setEnabled(promptToggle.state == .on) }
+    @objc private func editScript() { prompter.editScript() }
+
+    @objc private func cancelClicked() {
+        if prompter.isCounting { prompter.cancelCountdown() } else { session.cancel() }
+    }
+
+    func handlePromptKey(_ event: NSEvent) -> Bool { prompter.performKeyEquivalent(with: event) }
 
     @objc private func showFolder() {
         do {

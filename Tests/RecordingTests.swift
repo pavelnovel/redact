@@ -29,6 +29,18 @@ private final class TestCamera: CameraCapture {
         send?(.ready)
     }
 
+    var supportsVoice = false
+    @MainActor var voiceInput: PromptAudioInput?
+    func connectVoice(_ input: PromptAudioInput) async -> Bool {
+        await MainActor.run {
+            guard supportsVoice else { return false }
+            voiceInput = input
+            return true
+        }
+    }
+    func disconnectVoice(_ input: PromptAudioInput) {
+        Task { @MainActor in if voiceInput === input { voiceInput = nil } }
+    }
     func record(to url: URL) { destinations.append(url) }
     func stop() { stopCount += 1 }
     func readLevel(_ receive: @escaping @MainActor @Sendable (Double?) -> Void) {}
@@ -258,6 +270,131 @@ struct RecordingTests {
         session.cancel()
     }
 
+    private func controls<T: NSView>(in view: NSView, ofType type: T.Type) -> [T] {
+        view.subviews.flatMap { child in
+            if let control = child as? T { return [control] }
+            return controls(in: child, ofType: type)
+        }
+    }
+
+    @Test func prompterSavesScriptCountsDownAndPausesIndependently() async throws {
+        let camera = TestCamera()
+        let id = UUID().uuidString
+        let folder = URL.temporaryDirectory.appending(path: id)
+        let defaults = try #require(UserDefaults(suiteName: id))
+        let library = ScriptLibrary(url: folder.appending(path: "scripts.json"))
+        defer {
+            defaults.removePersistentDomain(forName: id)
+            try? FileManager.default.removeItem(at: folder)
+        }
+        let session = RecordingSession(capture: camera, folder: folder, authorize: {})
+        let sheet = RecordingSheetView(session: session, library: library, defaults: defaults)
+        let window = RecordingWindow(contentRect: sheet.bounds, styleMask: [.titled], backing: .buffered, defer: false)
+        window.appearance = NSAppearance(named: .darkAqua)
+        window.contentView = sheet
+        let buttons = sheet.subviews.compactMap { $0 as? NSButton }
+        let record = try #require(buttons.first { $0.title == "Record" })
+        let cancel = try #require(buttons.first { $0.title == "Cancel" })
+        let toggle = try #require(buttons.first { $0.title == "Teleprompter" })
+        let prompter = try #require(sheet.subviews.compactMap { $0 as? TeleprompterView }.first)
+        session.prepare()
+        try await waitFor { camera.send != nil }
+        camera.ready()
+        toggle.performClick(nil)
+        #expect(prompter.isEditing)
+        #expect(!record.isEnabled)
+        let editor = try #require(controls(in: prompter, ofType: NSTextView.self).first)
+        let text = "Welcome to the coffee shop. Today we’re going behind the counter.\nWatch how the barista pulls a shot, then steams the milk for a cappuccino."
+        editor.insertText(text, replacementRange: NSRange(location: 0, length: 0))
+        let use = try #require(controls(in: prompter, ofType: NSButton.self).first { $0.title == "Use Script" })
+        try #require(use.isEnabled)
+        window.layoutIfNeeded()
+        try capture(sheet, name: "prompter-editor")
+        use.performClick(nil)
+        #expect(try library.load().first?.text == text)
+        #expect(!prompter.isEditing && record.isEnabled)
+        let modes = try #require(controls(in: prompter, ofType: NSSegmentedControl.self).first)
+        if #available(macOS 26, *) { #expect(modes.selectedSegment == 0) }
+        try capture(sheet, name: "prompter-preview")
+        let initialMode = modes.selectedSegment
+        modes.selectedSegment = 1
+        modes.sendAction(modes.action, to: modes.target)
+        let pickers = controls(in: prompter, ofType: NSPopUpButton.self)
+        let speed = try #require(pickers.first { $0.selectedTag() == 140 })
+        let size = try #require(pickers.first { $0.selectedTag() == 26 })
+        let opacity = try #require(controls(in: prompter, ofType: NSSlider.self).first)
+        speed.selectItem(withTag: 180)
+        size.selectItem(withTag: 32)
+        opacity.doubleValue = 64
+        opacity.sendAction(opacity.action, to: opacity.target)
+        #expect(defaults.integer(forKey: "prompt.speed") == 180)
+        #expect(defaults.integer(forKey: "prompt.size") == 32)
+        #expect(defaults.double(forKey: "prompt.opacity") == 64)
+        modes.selectedSegment = initialMode
+        modes.sendAction(modes.action, to: modes.target)
+        record.performClick(nil)
+        #expect(prompter.isCounting && !record.isEnabled)
+        #expect(cancel.title == "Cancel Countdown")
+        #expect(camera.destinations.isEmpty)
+        cancel.performClick(nil)
+        #expect(!prompter.isCounting && record.isEnabled)
+        #expect(session.phase == .ready && camera.destinations.isEmpty)
+        record.performClick(nil)
+        let start = ProcessInfo.processInfo.systemUptime
+        try capture(sheet, name: "prompter-countdown")
+        try await waitFor(seconds: 6) { session.phase == .starting }
+        #expect(ProcessInfo.processInfo.systemUptime - start >= 2.8)
+        #expect(camera.destinations.count == 1)
+        camera.send?(.started)
+        let labels = controls(in: prompter, ofType: NSTextField.self)
+        #expect(labels.contains { $0.stringValue.contains("Timed · 180 wpm") })
+        try capture(sheet, name: "prompter-timed")
+        let space = try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+                                                timestamp: 0, windowNumber: window.windowNumber, context: nil,
+                                                characters: " ", charactersIgnoringModifiers: " ", isARepeat: false,
+                                                keyCode: 49))
+        window.sendEvent(space)
+        #expect(labels.contains { $0.stringValue.contains("Script paused") })
+        let reader = try #require(controls(in: prompter, ofType: PromptReaderView.self).first)
+        let point = reader.convert(NSPoint(x: 220, y: 30), to: nil)
+        let click = try #require(NSEvent.mouseEvent(with: .leftMouseDown, location: point, modifierFlags: [],
+                                                    timestamp: 0, windowNumber: window.windowNumber, context: nil,
+                                                    eventNumber: 1, clickCount: 1, pressure: 1))
+        reader.mouseDown(with: click)
+        #expect(prompter.playback.index > 0 && prompter.playback.paused)
+        let restart = try #require(controls(in: prompter, ofType: NSButton.self).first { $0.title == "Restart" })
+        restart.performClick(nil)
+        #expect(prompter.playback.index == 0 && prompter.playback.paused)
+        #expect(session.phase == .recording && camera.stopCount == 0)
+        window.sendEvent(space)
+        #expect(!labels.contains { $0.stringValue.contains("Script paused") })
+        record.performClick(nil)
+        #expect(camera.stopCount == 1 && session.phase == .saving)
+        #expect(prompter.isHidden)
+        #expect(try library.load().first?.text == text)
+        session.close()
+    }
+
+    @Test func readerCanBackUpAcrossParagraphsAndRecoverMidScript() throws {
+        let view = PromptReaderView(frame: NSRect(x: 0, y: 0, width: 540, height: 150))
+        let script = PromptScript("First line.\n\nSecond line.\nThird line.")
+        var index = 0
+        view.onSeek = {
+            index = $0
+            view.position(at: index, animated: false)
+        }
+        defer { view.onSeek = nil }
+        view.show(script, fontSize: 26, index: 0)
+        view.seekLine(forward: true)
+        #expect(index == 2)
+        view.seekLine(forward: true)
+        #expect(index == 4)
+        view.seekLine(forward: false)
+        #expect(index == 2)
+        view.seekLine(forward: false)
+        #expect(index == 0)
+    }
+
     @Test func emptyEditorHasBothEntryPoints() throws {
         let view = EmptyStateView(frame: NSRect(x: 0, y: 0, width: 1000, height: 700))
         let window = NSWindow(contentRect: view.bounds, styleMask: [.titled], backing: .buffered, defer: false)
@@ -297,15 +434,33 @@ struct RecordingTests {
                 doc.close()
             }
         }
-        let sheet = RecordingSheetView(session: session)
+        let suite = directory.lastPathComponent
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let library = ScriptLibrary(url: directory.appending(path: "scripts.json"))
+        let script = try library.save("Welcome to the show. Skip this sentence. Today we are talking about coffee.",
+                                      replacing: nil)
+        let sheet = RecordingSheetView(session: session, library: library, defaults: defaults)
+        let window = RecordingWindow(contentRect: sheet.bounds, styleMask: [.titled], backing: .buffered, defer: false)
+        window.appearance = NSAppearance(named: .darkAqua)
+        window.contentView = sheet
         session.onDismiss = { url in
             if let url { app.openRecording(url, from: parent) }
         }
         session.prepare()
         try await waitFor { camera.send != nil }
         camera.ready()
-        let button = try #require(sheet.subviews.compactMap { $0 as? NSButton }.first { $0.title == "Record" })
+        let buttons = sheet.subviews.compactMap { $0 as? NSButton }
+        let button = try #require(buttons.first { $0.title == "Record" })
+        let prompter = try #require(sheet.subviews.compactMap { $0 as? TeleprompterView }.first)
+        if #available(macOS 26, *), ProcessInfo.processInfo.environment["REDACT_TEST_DICTATION"] == "1" {
+            camera.supportsVoice = true
+            let toggle = try #require(buttons.first { $0.title == "Teleprompter" })
+            toggle.performClick(nil)
+            #expect(prompter.playback.script.text == script.text)
+        }
         button.performClick(nil)
+        try await waitFor(seconds: 6) { !camera.destinations.isEmpty }
         let source = try #require(camera.destinations.first)
         #expect(source.pathExtension == "mov")
         camera.send?(.started)
@@ -324,6 +479,28 @@ struct RecordingTests {
         try run(ffmpeg, ["-nostdin", "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=640x360:rate=30",
                          "-i", voice.path, "-shortest", "-c:v", "libx264", "-c:a", "aac", "-ar", "48000", source.path])
         let original = try Data(contentsOf: source)
+        if camera.supportsVoice {
+            // Deliver the synthetic movie's mic track while the recorder is still running.
+            // The script deliberately omits the retake so the final transcript must come from the file.
+            let input = try #require(camera.voiceInput)
+            let asset = AVURLAsset(url: source)
+            let track = try #require(try await asset.loadTracks(withMediaType: .audio).first)
+            let reader = try AVAssetReader(asset: asset)
+            let output = AVAssetReaderTrackOutput(track: track, outputSettings: PromptAudioInput.settings)
+            reader.add(output)
+            try #require(reader.startReading())
+            var positions: [Int] = []
+            while let buffer = output.copyNextSampleBuffer() {
+                input.queue.sync { input.receive(buffer) }
+                if positions.last != prompter.playback.index { positions.append(prompter.playback.index) }
+                try await Task.sleep(for: .seconds(buffer.duration.seconds))
+            }
+            print("In-window voice positions before Stop", positions)
+            #expect(positions.contains { $0 > 0 && $0 <= 4 })
+            #expect(positions.contains { $0 >= 9 })
+            #expect(prompter.playback.mode == .voice)
+            try capture(sheet, name: "prompter-following")
+        }
         await #expect(throws: (any Error).self) { try await RecordingFiles.validate(voice) }
         button.performClick(nil)
         #expect(session.phase == .saving)
@@ -338,13 +515,19 @@ struct RecordingTests {
         complete()
         #expect(session.previewLayer.session == nil)
         try await waitFor { app.mainWindowController !== parent }
-        try await waitFor(seconds: 120) { app.mainWindowController?.project.appState == .editing }
+        try await waitFor(seconds: 120) {
+            let project = app.mainWindowController?.project
+            return project?.appState == .editing || project?.errorMessage != nil
+        }
+        try #require(app.mainWindowController?.project.errorMessage == nil)
         let editor = try #require(app.mainWindowController)
         let project = editor.project
         #expect(project.filePath == source.path)
         #expect(existing.filePath == "previous.mov")
         #expect(existing.appState == .editing)
         #expect(camera.closeCount == 1)
+        #expect(camera.voiceInput == nil)
+        #expect(try library.load() == [script])
         let words = project.allWords.filter { !$0.isActualSilence }
         let first = try #require(words.firstIndex { $0.word.lowercased() == "i" })
         let last = try #require(words.firstIndex { $0.word.lowercased().hasPrefix("again") })

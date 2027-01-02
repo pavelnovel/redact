@@ -23,6 +23,14 @@ Repeat the golden loop for short, medium, and long representative speech.
 - [ ] Delete the middle sentence and export an MP4. Play both files. The MOV in Movies/Redact Recordings should contain all three sentences. Only the first and last should play in the MP4, with voice and picture in sync.
 - [ ] Verify that denied permissions and unplugging a device explain how to recover. A failed take must leave the editor untouched. Retry with working inputs and verify that the next take uses a new file.
 
+## Teleprompter
+
+- [ ] Turn on Teleprompter. Paste two paragraphs, choose Use Script, adjust size and opacity, and choose a timed pace. Close and reopen the recorder and check that the script and settings return when you enable it again.
+- [ ] With Follow Voice selected on macOS 26, cancel one countdown. Verify no new file appears. Record again and wait three seconds. Read at two speeds, pause, skip a line and read the next phrase. The highlight should follow, hold and catch up.
+- [ ] Click a word to reposition. Press Space twice several seconds apart. Check that the script pauses and resumes and the recording timer keeps advancing. Try Restart and Use Timed. Check a separate take in Timed mode.
+- [ ] Say something outside the script. Stop & Edit should include it in the transcript. Play the MOV and MP4 and check that neither contains the prompt or countdown. Confirm that both devices turn off and the saved script is unchanged.
+- [ ] Turn off Teleprompter. Check that Record starts a plain take immediately.
+
 ## Golden loop
 
 - [ ] Import finishes and the first editable transcript appears.

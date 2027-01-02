@@ -80,6 +80,15 @@ final class RecordingSession {
         }
     }
 
+    func connectVoice(_ input: PromptAudioInput) async -> Bool {
+        guard phase == .ready else { return false }
+        return await capture.connectVoice(input)
+    }
+
+    func disconnectVoice(_ input: PromptAudioInput) {
+        capture.disconnectVoice(input)
+    }
+
     func record() {
         guard phase == .ready else { return }
         do {

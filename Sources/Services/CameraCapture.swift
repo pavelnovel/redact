@@ -25,6 +25,8 @@ protocol CameraCapture: AnyObject {
     var previewSession: AVCaptureSession { get }
     func prepare(cameraID: String?, microphoneID: String?,
                  send: @escaping @MainActor @Sendable (CaptureEvent) -> Void)
+    func connectVoice(_ input: PromptAudioInput) async -> Bool
+    func disconnectVoice(_ input: PromptAudioInput)
     func record(to url: URL)
     func stop()
     func readLevel(_ receive: @escaping @MainActor @Sendable (Double?) -> Void)
@@ -47,6 +49,7 @@ final class CameraCaptureService: NSObject, CameraCapture, AVCaptureFileOutputRe
     private let queue = DispatchQueue(label: "Redact.CameraCapture", qos: .userInitiated)
     private let output = AVCaptureMovieFileOutput()
     private var send: (@MainActor @Sendable (CaptureEvent) -> Void)?
+    private var voiceOutput: AVCaptureAudioDataOutput?
     private var observers: [NSObjectProtocol] = []
     private var observerID = UUID()
     private var recordingURL: URL?
@@ -138,6 +141,40 @@ final class CameraCaptureService: NSObject, CameraCapture, AVCaptureFileOutputRe
         previewSession.addOutput(output)
         output.movieFragmentInterval = CMTime(seconds: 10, preferredTimescale: 600)
         output.minFreeDiskSpaceLimit = 256 * 1024 * 1024
+    }
+
+    func connectVoice(_ input: PromptAudioInput) async -> Bool {
+        await withCheckedContinuation { continuation in
+            queue.async { [self] in
+                guard recordingURL == nil, previewSession.isRunning else {
+                    continuation.resume(returning: false)
+                    return
+                }
+                // Only configure an audio tap when requested, and always before starting a take.
+                if voiceOutput == nil {
+                    let tap = AVCaptureAudioDataOutput()
+                    tap.audioSettings = PromptAudioInput.settings
+                    guard previewSession.canAddOutput(tap) else {
+                        continuation.resume(returning: false)
+                        return
+                    }
+                    previewSession.beginConfiguration()
+                    previewSession.addOutput(tap)
+                    previewSession.commitConfiguration()
+                    voiceOutput = tap
+                }
+                voiceOutput?.setSampleBufferDelegate(input, queue: input.queue)
+                continuation.resume(returning: voiceOutput?.connection(with: .audio)?.isActive == true)
+            }
+        }
+    }
+
+    func disconnectVoice(_ input: PromptAudioInput) {
+        queue.async { [self] in
+            guard voiceOutput?.sampleBufferDelegate === input else { return }
+            // Only detach the delegate. Changing a running movie's outputs can interrupt the file.
+            voiceOutput?.setSampleBufferDelegate(nil, queue: nil)
+        }
     }
 
     func record(to url: URL) {
@@ -251,6 +288,8 @@ final class CameraCaptureService: NSObject, CameraCapture, AVCaptureFileOutputRe
         observerID = UUID()
         for observer in observers { NotificationCenter.default.removeObserver(observer) }
         observers.removeAll()
+        voiceOutput?.setSampleBufferDelegate(nil, queue: nil)
+        voiceOutput = nil
         if previewSession.isRunning { previewSession.stopRunning() }
         if !previewSession.inputs.isEmpty || !previewSession.outputs.isEmpty {
             previewSession.beginConfiguration()

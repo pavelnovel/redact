@@ -12,6 +12,18 @@ For denied access, allow Redact under **System Settings > Privacy & Security > C
 
 To run the optional synthetic test, install FFmpeg and FFprobe and run `REDACT_RUN_RECORDING_INTEGRATION=1 swift test --filter RecordingTests`. It uses the Samantha system voice, an FFmpeg test pattern and local WhisperKit. The first run can download the speech model. See the [device checklist](../Tests/Acceptance/README.md#camera-and-microphone) for live testing.
 
+### Teleprompter
+
+Enable **Teleprompter** in the recording window. Enter text and click **Use Script** to save it. The last script opens for the next prompted take. **Script…** opens the editor. Select **New Script** before pasting another script, or choose a saved one to revise it. Scripts stay in `~/Library/Application Support/Redact/Teleprompter/scripts.json`, separate from your projects and recordings. Text size, background opacity and timed speed persist across takes.
+
+**Follow Voice** uses the selected microphone and the Mac's installed Dictation language for the current locale. It runs on macOS 26 or later. If Dictation is unavailable, Redact uses **Timed**. Choose it yourself for a steady pace between 60 and 240 words per minute. Set the pace before starting.
+
+**Record** counts down for three seconds. **Cancel Countdown** returns to preview without starting a take. The highlight marks the next word. Follow Voice waits through pauses and looks for a matching phrase if you skip ahead. Scroll over the script to move between lines or click a word to reposition the highlight. **Restart** returns to the first word while the movie continues. **Space** pauses or resumes the prompt. **Use Timed** switches to a steady pace mid-take. Reaching the end of the script leaves the camera running until **Stop & Edit**.
+
+Redact draws the script over the preview only. The camera writes directly to a movie. After recording, WhisperKit transcribes the movie, including any changes you made as you spoke. The prompt does not become subtitles or replace the transcript.
+
+To test both paths on macOS 26 with US English Dictation installed, run `REDACT_TEST_DICTATION=1 REDACT_RUN_RECORDING_INTEGRATION=1 swift test --filter 'RecordingTests|TeleprompterTests'`. The test feeds generated speech into the local recognizer while the simulated recorder runs. It checks the words, original MOV and edited export without opening a camera or microphone.
+
 ## Editing
 
 ### Read and cut
